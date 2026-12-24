@@ -7,7 +7,7 @@ Welcome to my personal website! 🎉 This is a React-powered portfolio hosted on
 
 ## 🛠️ Tech Stack
 - **Framework:** React (Vite)
-- **Styling:** Tailwind CSS & DaisyUI
+- **Styling:** Tailwind CSS
 - **Hosting:** GitHub Pages
 - **Domain Provider:** Namecheap
 
@@ -15,7 +15,7 @@ Welcome to my personal website! 🎉 This is a React-powered portfolio hosted on
 
 ## 📌 Features
 ✔️ **Personal Portfolio** – Showcasing my projects and experience.  
-✔️ **Modern UI** – Styled with Tailwind CSS & DaisyUI.  
+✔️ **Modern UI** – Styled with Tailwind CSS.  
 ✔️ **Fast & Optimized** – Uses Vite for lightning-fast performance.  
 ✔️ **Custom Domain** – Hosted on `www.rohitmsaxena.com` via Namecheap.
 
