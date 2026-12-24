@@ -1,5 +1,5 @@
 import { forwardRef } from "react";
-import { EMAIL, GITHUB, LINKEDIN, RESUME } from "../data/profile";
+import { EMAIL, GITHUB, LINKEDIN, NOPORTAGE, RESUME } from "../data/profile";
 
 const NAV = [
   { label: "Work", href: "#work" },
@@ -34,7 +34,14 @@ const Hero = forwardRef<HTMLElement>(function Hero(_props, ref) {
           </p>
           <p className="mt-5 max-w-[56ch] text-lg text-shallow">
             Forward Deployed Senior Engineer at Slingshot Aerospace and founder
-            of NoPortage, a trip planner for rafters. Based in Denver.
+            of{" "}
+            <a
+              href={NOPORTAGE}
+              className="font-semibold text-white underline decoration-raft decoration-2 underline-offset-4 hover:decoration-white"
+            >
+              NoPortage
+            </a>
+            , a trip planner for rafters. Based in Denver.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-x-7 gap-y-3 font-semibold">
             <a

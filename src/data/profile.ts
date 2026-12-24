@@ -1,6 +1,7 @@
 export const EMAIL = "rohitmsaxena@gmail.com";
 export const LINKEDIN = "https://www.linkedin.com/in/rohitsaxena42/";
 export const GITHUB = "https://github.com/rohitmsaxena";
+export const NOPORTAGE = "https://noportage.com";
 export const RESUME = "/Rohit_Saxena_Resume.pdf";
 
 export const SKILLS: { name: string; items: string[] }[] = [

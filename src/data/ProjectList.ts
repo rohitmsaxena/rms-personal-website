@@ -1,6 +1,10 @@
+import { NOPORTAGE } from "./profile";
+
 export interface Project {
   name: string;
   description: string;
+  /** Makes the project name itself a link. */
+  url?: string;
   tech: string[];
   links: { label: string; url: string }[];
 }
@@ -10,10 +14,11 @@ const repo = (name: string) => `https://github.com/rohitmsaxena/${name}`;
 export const PROJECT_LIST: Project[] = [
   {
     name: "NoPortage",
+    url: NOPORTAGE,
     description:
       "Maps and trip planning for rafters, combining water gauges, weather and dam releases to show which rivers are safe to run.",
     tech: ["Android", "iOS", "MCP"],
-    links: [{ label: "Visit noportage.com", url: "https://noportage.com" }],
+    links: [{ label: "Visit noportage.com", url: NOPORTAGE }],
   },
   {
     name: "React Flow Project",

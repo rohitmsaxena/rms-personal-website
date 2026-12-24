@@ -1,3 +1,5 @@
+import { NOPORTAGE } from "./profile";
+
 export interface WorkExperience {
   company: string;
   url?: string;
@@ -26,7 +28,7 @@ export const WORK_EXPERIENCE_LIST: WorkExperience[] = [
   },
   {
     company: "NoPortage",
-    url: "https://noportage.com",
+    url: NOPORTAGE,
     title: "Founder",
     location: "Denver, CO",
     period: "June 2026 to present",

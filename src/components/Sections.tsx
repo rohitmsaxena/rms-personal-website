@@ -41,7 +41,18 @@ export function Projects() {
       <ul className="mt-10 grid gap-x-16 gap-y-11 md:grid-cols-2">
         {PROJECT_LIST.map((project) => (
           <li key={project.name}>
-            <h3 className="text-2xl leading-tight font-bold">{project.name}</h3>
+            <h3 className="text-2xl leading-tight font-bold">
+              {project.url ? (
+                <a
+                  href={project.url}
+                  className="underline decoration-raft decoration-4 underline-offset-[5px] hover:decoration-deep"
+                >
+                  {project.name}
+                </a>
+              ) : (
+                project.name
+              )}
+            </h3>
             <p className="mt-2 max-w-[52ch]">{project.description}</p>
             <p className="mt-2 text-muted">{project.tech.join(", ")}</p>
             {project.links.length > 0 && (
