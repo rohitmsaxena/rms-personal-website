@@ -1,20 +1,23 @@
-import ProfilePage from "./page/ProfilePage";
+import { useRef } from "react";
+import Hero from "./components/Hero";
+import River from "./components/River";
+import { Contact, Projects, Skills } from "./components/Sections";
+import Work from "./components/Work";
 
 export default function App() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
+
   return (
-    <div className="flex flex-col w-full">
-      <div className="w-full bg-green-500 text-black text-center p-2 font-bold z-50">
-        🚀 Open to work! Looking for my next opportunity.
-        <a
-          href="https://www.linkedin.com/in/rohitsaxena42/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="ml-2 underline hover:text-blue-300"
-        >
-          LinkedIn 🚀
-        </a>
+    <>
+      <div ref={containerRef} className="relative overflow-x-clip">
+        <Hero ref={heroRef} />
+        <River containerRef={containerRef} heroRef={heroRef} />
+        <Work />
       </div>
-      <ProfilePage />
-    </div>
+      <Projects />
+      <Skills />
+      <Contact />
+    </>
   );
 }
