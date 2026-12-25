@@ -45,6 +45,8 @@ export type ThingKind =
   | "ramp"
   | "paint"
   | "feather"
+  | "magnet"
+  | "clock"
   | "whirl"
   | "surge";
 
@@ -169,6 +171,10 @@ export interface Run {
   paint: number;
   /** Seconds left as a bird. */
   bird: number;
+  /** Seconds left pulling ducks in. */
+  magnet: number;
+  /** Seconds left in slow motion. */
+  slow: number;
   shield: boolean;
   turbo: number;
   surge: number;
@@ -192,8 +198,10 @@ export interface Run {
   warnings: string[];
 }
 
+/** Gentle through the jobs, then it picks up. */
 export function speedAt(d: number) {
-  return Math.min(470, 225 + d * 0.0125);
+  const calm = 205 + Math.min(d, LAST_BANNER) * 0.008;
+  return Math.min(480, calm + Math.max(0, d - LAST_BANNER) * 0.03);
 }
 
 /** Width without any island. Narrow gorges and wide pools come and go. */
@@ -273,7 +281,10 @@ export function newRun(random: () => number = Math.random): Run {
     ducks: 0,
     paint: 0,
     bird: 0,
-    shield: false,
+    magnet: 0,
+    slow: 0,
+    // Everyone starts with a bubble.
+    shield: true,
     turbo: 0,
     surge: 0,
     cause: "water",
@@ -352,7 +363,7 @@ function addEvent(run: Run, d: number) {
       }),
     );
   } else if (kind === "kraken") {
-    stagger(wild ? 5 : 4, (at, x) =>
+    stagger(wild ? 5 : 3, (at, x) =>
       run.obstacles.push({
         kind: "tentacle",
         d: at,
@@ -447,26 +458,32 @@ function addExtras(run: Run, d: number) {
   const half = halfWidth(run, d) - 30;
   const x = (random() * 2 - 1) * half * 0.75;
   const roll = random();
-  if (roll < 0.42) {
+  if (roll < 0.38) {
     const count = 1 + Math.floor(random() * 3);
     for (let i = 0; i < count; i++) {
       const at = d + (i - (count - 1) / 2) * 34;
       run.things.push({ kind: "duck", d: at, x: centerAt(run, at) + x, r: 10 });
     }
-  } else if (roll < 0.58) {
+  } else if (roll < 0.82) {
     const pick = random();
     const kind: ThingKind =
-      pick < 0.2
+      pick < 0.17
         ? "bubble"
-        : pick < 0.38
+        : pick < 0.3
           ? "rocket"
-          : pick < 0.54
+          : pick < 0.42
             ? "ramp"
-            : pick < 0.72
+            : pick < 0.52
               ? "paint"
-              : pick < 0.9 || run.lives === LIVES
+              : pick < 0.64
                 ? "feather"
-                : "life";
+                : pick < 0.77
+                  ? "magnet"
+                  : pick < 0.88
+                    ? "clock"
+                    : run.lives < LIVES
+                      ? "life"
+                      : "bubble";
     run.things.push({
       kind,
       d,
@@ -483,13 +500,15 @@ function addRow(run: Run) {
   const gate = BANNERS.some((b) => b.d > d - 150 && b.d < d + 800);
   if (d >= run.nextEvent && !gate) return addEvent(run, d);
   const v = speedAt(d);
-  const pause = 1.2 - 0.42 * Math.min(1, d / LAST_BANNER);
+  // The stretch through the jobs is the forgiving part.
+  const easy = d < LAST_BANNER;
+  const pause = (easy ? 1.28 : 1.2) - 0.42 * Math.min(1, d / LAST_BANNER);
   run.nextRow += Math.max(230, v * pause);
   if (BANNERS.some((b) => Math.abs(b.d - d) < 110)) return;
   addExtras(run, (d + run.nextRow) / 2);
 
   const half = halfWidth(run, d) - 6;
-  const open = Math.max(104, half * 0.62);
+  const open = Math.max(easy ? 130 : 104, half * (easy ? 0.66 : 0.62));
   const reach = pause * 170;
   const limit = half - open / 2;
   const wanted = (random() * 2 - 1) * limit;
@@ -571,6 +590,7 @@ export function step(run: Run, input: Input, dt: number, ahead: number) {
     (run.turbo > 0 ? 1.7 : 1) *
     (run.surge > 0 ? 1.45 : 1) *
     (input.brake && run.turbo === 0 ? 0.55 : 1) *
+    (run.slow > 0 ? 0.6 : 1) *
     // Squeezed water runs faster.
     Math.min(1.25, Math.max(0.9, 185 / baseHalf(run, run.d)));
   run.t += dt;
@@ -581,6 +601,8 @@ export function step(run: Run, input: Input, dt: number, ahead: number) {
   run.turbo = Math.max(0, run.turbo - dt);
   run.surge = Math.max(0, run.surge - dt);
   run.flip = Math.max(0, run.flip - dt);
+  run.magnet = Math.max(0, run.magnet - dt);
+  run.slow = Math.max(0, run.slow - dt);
   run.sinceHit += dt;
   for (const banner of BANNERS)
     if (before < banner.d && run.d >= banner.d)
@@ -589,6 +611,9 @@ export function step(run: Run, input: Input, dt: number, ahead: number) {
           ? { type: "today", x: run.x, d: run.d }
           : { type: "gate", x: run.x, d: run.d, what: banner.company },
       );
+  // A new job comes with a spare raft.
+  if (events.some((event) => event.type === "gate"))
+    run.lives = Math.min(LIVES, run.lives + 1);
 
   const center = centerAt(run, run.d);
   const bank = halfWidth(run, run.d) - RAFT_RADIUS - 5;
@@ -690,8 +715,18 @@ export function step(run: Run, input: Input, dt: number, ahead: number) {
       events.push({ type: "surge", x: run.x, d: run.d });
       return false;
     }
-    if (run.airborne) return true;
     const dx = thing.x - run.x;
+    // A magnet pulls in every duck nearby, even from the air.
+    if (
+      thing.kind === "duck" &&
+      run.magnet > 0 &&
+      Math.hypot(dx, thing.d - run.d) < 200
+    ) {
+      run.ducks += 1;
+      events.push({ type: "duck", x: thing.x, d: thing.d });
+      return false;
+    }
+    if (run.airborne) return true;
     const distance = Math.hypot(dx, thing.d - run.d);
     if (thing.kind === "whirl") {
       if (distance < thing.r)
@@ -699,12 +734,14 @@ export function step(run: Run, input: Input, dt: number, ahead: number) {
       if (distance < 24 && exposed()) hurt(run, events, "whirl");
       return true;
     }
-    if (distance > thing.r + 16) return true;
+    if (distance > thing.r + 24) return true;
     if (thing.kind === "duck") run.ducks += 1;
     if (thing.kind === "life") run.lives = Math.min(LIVES, run.lives + 1);
     if (thing.kind === "bubble") run.shield = true;
     if (thing.kind === "rocket") run.turbo = TURBO_TIME;
     if (thing.kind === "paint") run.paint += 1;
+    if (thing.kind === "magnet") run.magnet = 10;
+    if (thing.kind === "clock") run.slow = 6;
     if (thing.kind === "feather") {
       run.bird = BIRD_TIME;
       // The sky has its own traffic: storm clouds on alternating sides.
