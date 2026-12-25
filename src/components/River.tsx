@@ -154,8 +154,11 @@ export default function River({ containerRef, heroRef }: RiverProps) {
         "transform",
         `translate(${shape.center(y)} ${y}) rotate(${turn}) scale(${size * base})`,
       );
-      if (buttonRef.current)
+      if (buttonRef.current) {
         buttonRef.current.style.transform = `translate(${shape.center(y)}px, ${y}px)`;
+        // How long the raft is drawn, so the game can open on one the same size.
+        buttonRef.current.dataset.raft = String(68 * size * base);
+      }
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(place);

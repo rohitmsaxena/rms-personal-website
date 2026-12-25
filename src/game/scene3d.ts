@@ -25,6 +25,19 @@ const S = 0.1;
 const STEP = 16;
 const ROWS = 176;
 const BACK = 220;
+/** The raft model, bow to stern. */
+const RAFT_LENGTH = 5.73;
+/** A long lens for the opening shot, so the river looks like a map. */
+const TOP_FOV = 18;
+
+/** The opening dive: `k` runs from 0 to 1. The rest is where the page drew its raft. */
+export interface Intro {
+  k: number;
+  x: number;
+  y: number;
+  /** The page raft's length in pixels. */
+  px: number;
+}
 /** How far ahead the game must lay out the river for it to be drawn. */
 export const AHEAD = 2800;
 const COLS = 9;
@@ -97,15 +110,18 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     return null;
   }
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  // Film-like contrast: brights roll off softly and shade has depth.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
 
   const DAY = new THREE.Color("#bfe6ee");
   const scene = new THREE.Scene();
   const sky = DAY.clone();
   scene.background = sky;
-  scene.fog = new THREE.Fog(sky, 70, 245);
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1200);
-  const hemi = new THREE.HemisphereLight("#ffffff", "#6b5a48", 1.6);
-  const sun = new THREE.DirectionalLight("#fff1d0", 2.4);
+  scene.fog = new THREE.Fog(sky, 90, 300);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 2200);
+  const hemi = new THREE.HemisphereLight("#dcefff", "#6b5a48", 1.15);
+  const sun = new THREE.DirectionalLight("#fff1d0", 3.4);
   sun.position.set(-50, 80, 40);
   scene.add(hemi, sun);
 
@@ -121,7 +137,8 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },
-      uMode: { value: new THREE.Vector4() },
+      uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uEye: { value: 10 },
       uFog: { value: sky },
       uNear: { value: 70 },
       uFar: { value: 245 },
@@ -140,7 +157,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform float uTime, uNear, uFar;
+      uniform float uTime, uNear, uFar, uEye;
       uniform vec4 uMode;
       uniform vec3 uFog;
       varying vec3 vInfo;
@@ -157,14 +174,18 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         float streak = smoothstep(0.55, 0.95, n(vec2(vInfo.x * 16.0, flow * 0.09)));
         float edge = smoothstep(0.8, 1.0, abs(vInfo.x)) * (0.55 + 0.45 * n(vec2(vInfo.x * 40.0, flow * 0.5)));
         float chop = smoothstep(0.3, 0.9, n(vec2(vInfo.x * 22.0, flow * 0.7)));
-        float foam = clamp(vInfo.z * (0.45 + 0.55 * chop) * 1.4 + edge + streak * 0.3, 0.0, 1.0);
-        vec3 col = mix(vec3(0.02, 0.17, 0.22), vec3(0.07, 0.42, 0.47), big);
-        col += vec3(0.3, 0.4, 0.4) * pow(n(vec2(vInfo.x * 9.0 + uTime * 0.3, flow * 0.25)), 6.0);
-        col = mix(col, vec3(0.94, 1.0, 1.0), foam);
-        // Beyond the jobs: stormy and glossy, then lava, a neon void, a rainbow.
+        float foam = clamp(vInfo.z * (0.45 + 0.55 * chop) * 1.4 + edge + streak * 0.16, 0.0, 1.0);
+        // Water tilts with its ripples. The flatter the view, the more sky it shows.
         float w0 = n(vec2(vInfo.x * 8.0, flow * 0.3));
         vec2 tilt = vec2(w0 - n(vec2(vInfo.x * 8.0 + 0.35, flow * 0.3)), w0 - n(vec2(vInfo.x * 8.0, flow * 0.3 + 0.35)));
-        float mirror = clamp(pow(1.0 - 9.0 / (vDepth + 9.0), 2.0) + tilt.x * 0.9, 0.0, 1.0);
+        // uEye is how high the camera is, so looking straight down shows no sky.
+        float mirror = clamp(pow(1.0 - min(1.0, uEye / vDepth), 2.0) + tilt.x * 0.9, 0.0, 1.0);
+        vec3 col = mix(vec3(0.0, 0.09, 0.12), vec3(0.02, 0.3, 0.33), big);
+        vec3 above = mix(uFog, vec3(0.2, 0.42, 0.72), 0.65);
+        col = mix(col, above + vec3(0.2, 0.25, 0.3) * tilt.y * 2.0, mirror * 0.38);
+        col += vec3(1.0, 0.96, 0.88) * pow(n(vec2(vInfo.x * 30.0, flow * 0.9)), 9.0) * 1.1;
+        col = mix(col, vec3(0.94, 1.0, 1.0), foam);
+        // Beyond the jobs: stormy and glossy, then lava, a neon void, a rainbow.
         vec3 real = mix(vec3(0.005, 0.035, 0.06), uFog * 1.3 + vec3(0.25, 0.3, 0.4) * tilt.y * 2.0, mirror * 0.9);
         real += vec3(0.75, 0.85, 1.0) * pow(n(vec2(vInfo.x * 30.0, flow * 0.9)), 9.0) * 1.6;
         real += vec3(0.9, 0.95, 1.0) * pow(max(0.0, 1.0 - abs(vInfo.x + tilt.x * 2.0) * 2.2), 3.0) * pow(n(vec2(vInfo.x * 55.0, flow * 1.7)), 5.0) * 1.2;
@@ -181,6 +202,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         col = mix(col, rainbow * (0.55 + 0.45 * big) + foam * 0.4, uMode.w * 0.85);
         col = mix(col, uFog, smoothstep(uNear, uFar, vDepth));
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
@@ -215,20 +237,57 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     }
     return sum;
   };
+  // Textures worked out in the background, a few thousand pixels a frame, so
+  // the game doesn't have to wait for them before it starts.
+  interface Slow {
+    c: CanvasRenderingContext2D;
+    image: ImageData;
+    shade: (x: number, y: number) => number;
+    next: number;
+    texture: THREE.CanvasTexture;
+  }
+  const developing: Slow[] = [];
   const grey = (
     width: number,
     height: number,
     shade: (x: number, y: number) => number,
-  ) =>
-    paint(width, height, (c) => {
-      const image = c.createImageData(width, height);
-      for (let y = 0; y < height; y++)
-        for (let x = 0; x < width; x++) {
-          const v = Math.max(0, Math.min(255, shade(x, y)));
-          image.data.set([v, v, v, 255], (y * width + x) * 4);
-        }
-      c.putImageData(image, 0, 0);
+    start = "#808080",
+  ) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const c = canvas.getContext("2d")!;
+    c.fillStyle = start;
+    c.fillRect(0, 0, width, height);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    developing.push({
+      c,
+      image: c.getImageData(0, 0, width, height),
+      shade,
+      next: 0,
+      texture,
     });
+    return texture;
+  };
+  function develop(pixels: number) {
+    const job = developing[0];
+    if (!job) return;
+    const { width, height, data } = job.image;
+    const end = Math.min(width * height, job.next + pixels);
+    for (let i = job.next; i < end; i++) {
+      const v = Math.max(
+        0,
+        Math.min(255, job.shade(i % width, (i / width) | 0)),
+      );
+      data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
+    }
+    job.next = end;
+    if (end < width * height) return;
+    job.c.putImageData(job.image, 0, 0);
+    job.texture.needsUpdate = true;
+    developing.shift();
+  }
   // Layered, pitted rock. Mirrored so it tiles.
   const rockTex = grey(256, 256, (x, y) => {
     const u = Math.abs(x - 128) / 16;
@@ -245,7 +304,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     bumpScale: 2.5,
   });
   landSmooth.side = THREE.DoubleSide;
-  let smooth = false;
+  const smooth = true;
   const strip = (cols: number) => {
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(ROWS * cols * 3);
@@ -435,18 +494,42 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   heavens.add(new THREE.Points(starGeo, starMat), sunBall, moon);
 
   const clouds = new THREE.MeshBasicMaterial({
-    map: grey(1024, 512, (x, y) => {
-      const u = Math.abs(x - 512) / 70;
-      const v = y / 70;
-      const billow = cloudy(u + cloudy(u * 0.5, v * 0.5) * 2.5, v);
-      return 25 + Math.pow(billow, 1.6) * 330 * (0.35 + y / 700);
-    }),
+    alphaMap: grey(
+      512,
+      256,
+      (x, y) => {
+        const u = Math.abs(x - 256) / 35;
+        const v = y / 35;
+        const billow = cloudy(u + cloudy(u * 0.5, v * 0.5) * 2.5, v);
+        return Math.max(0, billow - 0.46) * 700 * (0.5 + y / 400);
+      },
+      "#000000",
+    ),
     side: THREE.BackSide,
     fog: false,
     transparent: true,
     opacity: 0,
     depthWrite: false,
   });
+  const gradient = paint(4, 256, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, "#2f6fc4");
+    g.addColorStop(0.36, "#7fb4e6");
+    g.addColorStop(0.5, "#e3f1f9");
+    g.addColorStop(1, "#ffffff");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 4, 256);
+  });
+  const vault = new THREE.MeshBasicMaterial({
+    map: gradient,
+    side: THREE.BackSide,
+    fog: false,
+    depthWrite: false,
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1000, 24, 16), vault);
+  skyDome.renderOrder = -2;
+  heavens.add(skyDome);
+  const cloudTint = new THREE.Color("#ffffff");
   const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), clouds);
   dome.renderOrder = -1;
   heavens.add(dome);
@@ -566,6 +649,20 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     emissiveIntensity: 0.9,
   });
   const foamMat = glow("#ffffff", 0.7);
+  // The rule of the river: a red ring means dodge it, a green glow means grab it.
+  const dangerMat = glow("#ff2d2d", 0.8);
+  const goodMat = glow("#39ff88", 0.95);
+  dangerMat.toneMapped = goodMat.toneMapped = false;
+  const beamGeo = new THREE.CylinderGeometry(1.5, 1.5, 11, 16, 1, true);
+  const goodBeam = new THREE.MeshBasicMaterial({
+    color: "#39ff88",
+    transparent: true,
+    opacity: 0.2,
+    toneMapped: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
   const ringGeo = new THREE.RingGeometry(1.05, 1.45, 28);
   ringGeo.rotateX(-Math.PI / 2);
   const ball = new THREE.SphereGeometry(1, 20, 14);
@@ -696,8 +793,13 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
    * Something from one of the jobs, about two units across, sitting on the
    * water. Each job has two. Returns nothing for a plain stretch of river.
    */
-  function relic(zone: number, alt: boolean): Model | undefined {
+  function relic(zone: number, variant: number): Model | undefined {
     const g = new THREE.Group();
+    const alt = variant === 1;
+    if (variant === 2) {
+      const odd = oddity(zone, g);
+      if (odd) return { obj: g, tick: odd === true ? undefined : odd };
+    }
     if (zone === 0 && !alt) {
       // eMetric, test scores: an apple for the teacher.
       put(ball, tone("#d62828", { roughness: 0.35 }), g, 0, 0.8).scale.set(
@@ -993,6 +1095,176 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     return { obj: g };
   }
 
+  const starShape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + Math.PI / 2;
+    const r = i % 2 ? 0.45 : 1;
+    if (i) starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    else starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  const goldStar = new THREE.ExtrudeGeometry(starShape, {
+    depth: 0.3,
+    bevelEnabled: false,
+  });
+
+  /**
+   * The good thing each job left behind, worth picking up. Returns false on
+   * a plain stretch of river, which gets a rubber duck instead.
+   */
+  function win(zone: number, g: THREE.Group) {
+    const green = tone("#16a34a");
+    const dark = tone("#10282d");
+    if (zone === 0) {
+      // eMetric: a trophy for top marks.
+      put(cyl(0.75, 0.4, 1, 20), gold, g, 0, 2.2);
+      put(cyl(0.12, 0.12, 0.6, 10), gold, g, 0, 1.45);
+      put(cyl(0.55, 0.65, 0.3, 20), dark, g, 0, 1.05);
+      for (const side of [-1, 1])
+        put(
+          new THREE.TorusGeometry(0.32, 0.07, 8, 16),
+          gold,
+          g,
+          side * 0.8,
+          2.25,
+        );
+    } else if (zone === 1) {
+      // HEB pharmacy: a prescription, filled.
+      put(
+        cyl(0.6, 0.6, 1.2, 20),
+        tone("#f59e0b", { transparent: true, opacity: 0.85, roughness: 0.2 }),
+        g,
+        0,
+        1.6,
+      );
+      put(cyl(0.66, 0.66, 0.4, 20), white, g, 0, 2.4);
+      put(cyl(0.61, 0.61, 0.55, 20), white, g, 0, 1.6);
+    } else if (zone === 2) {
+      // iHeartMedia: a golden note.
+      for (const x of [-0.55, 0.55]) {
+        put(ball, gold, g, x, 1.25).scale.set(0.42, 0.32, 0.42);
+        put(cyl(0.08, 0.08, 1.5, 8), gold, g, x + 0.36, 1.95);
+      }
+      put(box(1.25, 0.28, 0.2), gold, g, 0.36, 2.65);
+    } else if (zone === 3) {
+      // Target: a device that onboarded itself, first time.
+      put(cyl(0.7, 0.75, 1.1, 24), white, g, 0, 1.6);
+      const ring = put(
+        new THREE.TorusGeometry(0.64, 0.09, 8, 24),
+        glow("#39ff88"),
+        g,
+        0,
+        2.16,
+      );
+      ring.rotation.x = Math.PI / 2;
+      put(cyl(0.3, 0.3, 0.05, 16), lit("#39ff88"), g, 0, 2.17);
+    } else if (zone === 4) {
+      // Revacomm: a flight helmet.
+      put(ball, white, g, 0, 1.8).scale.setScalar(0.85);
+      const visor = put(
+        ball,
+        tone("#0f172a", { roughness: 0.05, metalness: 0.6 }),
+        g,
+        0,
+        1.75,
+        -0.28,
+      );
+      visor.scale.set(0.74, 0.42, 0.66);
+      put(box(0.2, 0.5, 1.5), red, g, 0, 2.4);
+    } else if (zone === 5) {
+      // XeroShoes: a piece of the cloud.
+      put(ball, white, g, -0.6, 1.7).scale.setScalar(0.7);
+      put(ball, white, g, 0.1, 1.9).scale.setScalar(0.9);
+      put(ball, white, g, 0.8, 1.65).scale.setScalar(0.6);
+      put(ball, white, g, 0.1, 1.55, 0.4).scale.setScalar(0.6);
+    } else if (zone === 6) {
+      // OneMain: money saved, by the bundle.
+      [0, 1, 2].forEach((i) => {
+        const y = 1.3 + i * 0.5;
+        const turn = (i - 1) * 0.25;
+        put(box(1.6, 0.46, 0.9), green, g, 0, y).rotation.y = turn;
+        put(box(0.4, 0.48, 0.92), tone("#bbf7d0"), g, 0, y).rotation.y = turn;
+      });
+    } else if (zone === 8) {
+      // Slingshot: tokens saved.
+      put(new THREE.OctahedronGeometry(0.85), lit("#22d3ee"), g, 0, 1.8);
+      put(
+        new THREE.TorusGeometry(1.15, 0.06, 6, 28),
+        glow("#22d3ee"),
+        g,
+        0,
+        1.8,
+      ).rotation.x = 1.2;
+    } else return false;
+    return true;
+  }
+
+  /** A third thing to dodge for each job, so a stretch isn't all the same. */
+  function oddity(zone: number, g: THREE.Group): Model["tick"] | boolean {
+    const orange = tone("#f97316");
+    if (zone === 0) {
+      // A failing grade, in block capitals.
+      const letter = new THREE.Group();
+      g.add(letter);
+      put(box(0.6, 2.6, 0.7), red, letter, -0.5, 1.3);
+      put(box(1.5, 0.6, 0.7), red, letter, 0.25, 2.3);
+      put(box(1.1, 0.55, 0.7), red, letter, 0.05, 1.35);
+      letter.rotation.set(0, 0.3, 0.12);
+    } else if (zone === 1) {
+      // A wet floor sign.
+      for (const side of [-1, 1])
+        put(box(1.3, 2, 0.22), yellow, g, 0, 1, side * 0.4).rotation.x =
+          side * -0.32;
+    } else if (zone === 2) {
+      // A radio mast.
+      put(new THREE.ConeGeometry(0.55, 3.8, 4), red, g, 0, 1.9);
+      for (const y of [1, 2.2]) put(cyl(0.3, 0.42, 0.4, 4), white, g, 0, y);
+      const lamp = put(ball, glow("#ff2d2d"), g, 0, 3.9);
+      lamp.scale.setScalar(0.16);
+      return (time) => (lamp.visible = time % 1 < 0.5);
+    } else if (zone === 3) {
+      // A smart fridge with opinions.
+      put(box(1.3, 2.6, 1.2), white, g, 0, 1.3);
+      put(box(0.6, 0.8, 0.02), lit("#3b82f6"), g, 0.2, 1.95, 0.61);
+      put(cyl(0.05, 0.05, 1.4, 6), tone("#64748b"), g, -0.45, 1.4, 0.64);
+      g.rotation.z = 0.15;
+    } else if (zone === 4) {
+      // A runway cone.
+      put(box(1.9, 0.12, 1.9), orange, g, 0, 0.3);
+      put(new THREE.ConeGeometry(0.8, 2, 16), orange, g, 0, 1.3);
+      put(cyl(0.44, 0.58, 0.35, 16), white, g, 0, 1.2);
+    } else if (zone === 5) {
+      // A box from the big move.
+      put(box(1.7, 1.4, 1.4), tone("#b98a5e"), g, 0, 0.7).rotation.z = 0.12;
+      put(box(0.3, 1.43, 1.43), tone("#e6c9a0"), g, 0, 0.7).rotation.z = 0.12;
+    } else if (zone === 6) {
+      // A piggy bank.
+      const pink = tone("#f9a8d4", { roughness: 0.4 });
+      put(ball, pink, g, 0, 1).scale.set(1, 0.9, 1.25);
+      put(cyl(0.32, 0.32, 0.3, 14), tone("#f472b6"), g, 0, 1, 1.25).rotation.x =
+        Math.PI / 2;
+      for (const x of [-0.45, 0.45]) {
+        put(new THREE.ConeGeometry(0.2, 0.4, 4), pink, g, x, 1.9, 0.6);
+        for (const z of [-0.6, 0.6])
+          put(cyl(0.16, 0.16, 0.5, 8), pink, g, x, 0.2, z);
+      }
+      put(box(0.5, 0.05, 0.12), tone("#10282d"), g, 0, 1.92);
+    } else if (zone === 8) {
+      // A spent booster.
+      put(cyl(0.55, 0.55, 2.8, 16), white, g, 0, 0.6).rotation.z = Math.PI / 2;
+      for (const x of [-0.7, 0.5])
+        put(cyl(0.57, 0.57, 0.25, 16), tone("#10282d"), g, x, 0.6).rotation.z =
+          Math.PI / 2;
+      put(
+        new THREE.ConeGeometry(0.5, 0.7, 14, 1, true),
+        tone("#475569"),
+        g,
+        -1.7,
+        0.6,
+      ).rotation.z = -Math.PI / 2;
+    } else return false;
+    return true;
+  }
+
   /** The long things: built along x, `len` units end to end. */
   function longRelic(
     zone: number,
@@ -1067,7 +1339,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     at(g, run, o.x, o.d);
     const zone = zoneOf(o.d);
     const foam = (r: number) => {
-      const ring = part(ringGeo, foamMat, g);
+      const ring = part(ringGeo, dangerMat, g);
       ring.scale.setScalar(r);
       ring.position.y = 0.12;
     };
@@ -1105,9 +1377,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     if (o.kind === "rock") {
       const r = o.r * S * 1.12;
       foam(r);
-      const model = o.hot
-        ? undefined
-        : relic(zone, Math.floor(o.seed) % 2 === 1);
+      const model = o.hot ? undefined : relic(zone, Math.floor(o.seed) % 3);
       if (model) {
         model.obj.scale.setScalar(r * 0.95);
         model.obj.rotation.y = (hash(o.seed) - 0.5) * 0.9;
@@ -1141,6 +1411,9 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     if (o.kind === "log") {
       const len = o.half * 2 * S;
       g.rotation.y = o.tilt;
+      const warn = part(new THREE.PlaneGeometry(len + 1.8, 3.6), dangerMat, g);
+      warn.rotation.x = -Math.PI / 2;
+      warn.position.y = 0.1;
       const lying = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0) => {
         geo.rotateZ(Math.PI / 2);
         const mesh = part(geo, mat, g);
@@ -1227,6 +1500,9 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
       );
       disc.rotation.x = -Math.PI / 2;
       disc.position.y = 0.14;
+      const rim = part(ringGeo, dangerMat, g);
+      rim.scale.setScalar((t.r * S) / 1.25);
+      rim.position.y = 0.16;
       return { obj: g, tick: (time) => (disc.rotation.z = time * 2.6) };
     }
     if (t.kind === "surge") {
@@ -1240,11 +1516,18 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
       part(geo, std("#dff7fb", { roughness: 0.3 }), g).position.y = 0.4;
       return { obj: g };
     }
+    // Everything from here on is worth having.
+    const halo = part(ringGeo, goodMat, g);
+    halo.scale.setScalar(t.kind === "duck" ? 1.5 : 2.1);
+    halo.position.y = 0.14;
+    if (t.kind !== "duck") part(beamGeo, goodBeam, g).position.y = 5.6;
     const bob: Tick = (time) => {
       g.position.y =
         level(run, t.d) * S + 0.25 + Math.sin(time * 3 + t.d) * 0.2;
       g.rotation.y = time * 1.8 + t.d;
     };
+    // In a job's stretch the thing to collect is something good from that job.
+    if (t.kind === "duck" && win(zoneOf(t.d), g)) return { obj: g, tick: bob };
     if (t.kind === "duck") {
       const body = part(ball, yellow, g);
       body.scale.set(1, 0.85, 1.25);
@@ -1269,7 +1552,33 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         },
       };
     }
-    if (t.kind === "paint") {
+    if (t.kind === "magnet") {
+      const bend = part(
+        new THREE.TorusGeometry(0.8, 0.28, 8, 20, Math.PI),
+        red,
+        g,
+      );
+      bend.rotation.z = Math.PI;
+      bend.position.y = 1.7;
+      for (const side of [-1, 1])
+        part(cyl(0.28, 0.28, 0.6, 10), white, g).position.set(side * 0.8, 2, 0);
+    } else if (t.kind === "clock") {
+      // An hourglass.
+      const glass = std("#e8fbff", {
+        transparent: true,
+        opacity: 0.55,
+        roughness: 0.1,
+      });
+      const top = part(new THREE.ConeGeometry(0.7, 1, 16), glass, g);
+      top.rotation.x = Math.PI;
+      top.position.y = 2.4;
+      part(new THREE.ConeGeometry(0.7, 1, 16), glass, g).position.y = 1.4;
+      part(new THREE.ConeGeometry(0.45, 0.5, 16), yellow, g).position.y = 1.15;
+      for (const y of [0.85, 2.95])
+        part(cyl(0.85, 0.85, 0.16, 16), barkMat, g).position.y = y;
+      for (const x of [-0.7, 0.7])
+        part(cyl(0.06, 0.06, 2.1, 6), barkMat, g).position.set(x, 1.9, 0);
+    } else if (t.kind === "paint") {
       const lid = glow("#ff5a3c");
       part(
         new THREE.CylinderGeometry(0.9, 0.75, 1.3, 14),
@@ -1387,7 +1696,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   }
 
   const beamMat = new THREE.MeshBasicMaterial({
-    color: "#9be564",
+    color: "#ff2d6b",
     transparent: true,
     opacity: 0.3,
     depthWrite: false,
@@ -1434,7 +1743,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     beam.position.y = -HOVER / 2;
     const spot = part(
       new THREE.CircleGeometry(4.3, 30),
-      glow("#9be564", 0.5),
+      glow("#ff2d2d", 0.5),
       g,
     );
     spot.rotation.x = -Math.PI / 2;
@@ -1587,7 +1896,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     return ring;
   });
   const junk = Array.from({ length: 26 }, (_, i) => {
-    const model = relic(i % 9, i % 2 === 1) ?? { obj: new THREE.Group() };
+    const model = relic(i % 9, i % 3) ?? { obj: new THREE.Group() };
     if (!model.obj.children.length) part(ball, yellow, model.obj);
     model.obj.visible = false;
     scene.add(model.obj);
@@ -1766,7 +2075,13 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   // ---- Frame by frame ----
 
   const live = new Map<object, Entity>();
-  const shared = new Set<THREE.BufferGeometry>([rockGeo, ringGeo, ball]);
+  const shared = new Set<THREE.BufferGeometry>([
+    goldStar,
+    rockGeo,
+    ringGeo,
+    ball,
+    beamGeo,
+  ]);
   const retire = (entity: Entity) => {
     scene.remove(entity.obj);
     entity.obj.traverse((child) => {
@@ -1781,6 +2096,8 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   let flash = 0;
   let overFor = 0;
   let roll = 0;
+  const aim = new THREE.Vector3();
+  const topEye = new THREE.Vector3();
   const wantSky = new THREE.Color();
   const wantLand = new THREE.Color();
   const nowSky = DAY.clone();
@@ -1836,9 +2153,13 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         });
   }
 
-  function render(run: Run, steer: number, dt: number) {
+  function render(run: Run, steer: number, dt: number, intro?: Intro) {
+    const k = intro ? intro.k : 1;
+    // From straight above, more of the river behind the raft is in view.
+    const back0 = k < 1 ? 900 : BACK;
+    develop(5000);
     const time = run.t;
-    const k0 = Math.floor((run.d - BACK) / STEP);
+    const k0 = Math.floor((run.d - back0) / STEP);
     const made = run.falls.length + run.islands.length;
     if (k0 !== builtAt || made !== builtWith) {
       rebuild(run, k0);
@@ -1984,9 +2305,43 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     if (shake > 0)
       camera.position.add(vec.randomDirection().multiplyScalar(shake * 1.6));
     camera.lookAt(look);
+
+    // Opening shot: straight down on the raft, exactly where and how big the
+    // page drew it. Then the camera dives into its place behind the raft.
+    const dive = k * k * (3 - 2 * k);
+    let fov = baseFov;
+    if (intro && k < 1) {
+      const perPx = RAFT_LENGTH / intro.px;
+      const high = (height * perPx) / 2 / Math.tan((TOP_FOV * Math.PI) / 360);
+      topEye.set(
+        raft.position.x - (intro.x - width / 2) * perPx,
+        raft.position.y + high,
+        raft.position.z - (intro.y - height / 2) * perPx,
+      );
+      // Most of the height is empty air, so drop quickly at first.
+      const drop = 1 - Math.pow(1 - dive, 2);
+      camera.position.lerpVectors(topEye, eye, drop);
+      // Look straight down, then at the raft, then on down the river.
+      aim.copy(raft.position).lerp(look, dive * dive * dive);
+      aim.lerpVectors(
+        vec.set(topEye.x, raft.position.y, topEye.z),
+        aim,
+        Math.min(1, drop * 1.6),
+      );
+      camera.up.set(0, dive, dive - 1).normalize();
+      camera.lookAt(aim);
+      camera.up.set(0, 1, 0);
+      fov = TOP_FOV + (baseFov - TOP_FOV) * dive;
+    }
+    const haze = scene.fog as THREE.Fog;
+    haze.near = 90 + (1 - dive) * 2500;
+    haze.far = 300 + (1 - dive) * 3000;
+    waterMat.uniforms.uEye.value = Math.max(1, camera.position.y - ground);
+    waterMat.uniforms.uNear.value = haze.near;
+    waterMat.uniforms.uFar.value = haze.far;
     const fast = run.turbo > 0 || run.surge > 0 ? 16 : 0;
     kick += (fast - kick) * (1 - Math.exp(-dt * 4));
-    camera.fov = baseFov + (calm ? 0 : kick);
+    camera.fov = fov + (calm ? 0 : kick);
     camera.updateProjectionMatrix();
 
     // Past the last gate the river leaves this universe. The look turns
@@ -1996,14 +2351,11 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     const world = crazy > 0 ? run.universe % 4 : -1;
     const hue = (time * 0.12) % 1;
     const ease = 1 - Math.exp(-dt * 2.5);
-    if (smooth !== wild > -300) {
-      smooth = wild > -300;
-      builtAt = NaN;
-    }
     flash = Math.max(0, flash - dt);
     if (crazy > 0.6 && !calm && flash === 0 && Math.random() < dt * 0.3)
       flash = 0.18;
     const bolt = flash > 0 ? Math.min(1, flash / 0.18) : 0;
+    const melting = run.d > run.upside.from && run.d < run.upside.to;
     const LOOKS: [string, string, number, number, number][] = [
       ["#243446", "#9aa6b2", 0.95, 1.5, 0.35],
       ["#2e0a05", "#7a4a3c", 0.85, 1.0, 0.2],
@@ -2013,7 +2365,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     const style = LOOKS[Math.max(0, world)];
     wantSky.set(style[0]);
     wantLand.set(style[1]);
-    if (world === 3) {
+    if (world === 3 || melting) {
       wantSky.setHSL(hue, 0.8, 0.3);
       wantLand.setHSL((hue + 0.4) % 1, 0.9, 0.55);
     }
@@ -2025,9 +2377,9 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     land.color.lerp(wantLand, ease);
     landSmooth.color.copy(land.color);
     sky.copy(nowSky).lerp(WHITE, bolt * 0.5);
-    hemi.intensity += ((world < 0 ? 1.6 : style[2]) - hemi.intensity) * ease;
+    hemi.intensity += ((world < 0 ? 1.15 : style[2]) - hemi.intensity) * ease;
     hemi.groundColor.set(world === 1 ? "#ff5a1f" : "#6b5a48");
-    sun.intensity += ((world < 0 ? 2.4 : style[3]) - sun.intensity) * ease;
+    sun.intensity += ((world < 0 ? 3.4 : style[3]) - sun.intensity) * ease;
     hemi.intensity += bolt * 3;
     starMat.opacity += ((world < 0 ? 0 : style[4]) - starMat.opacity) * ease;
     moonMat.opacity = starMat.opacity;
@@ -2039,11 +2391,21 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     mode.x += (Number(world === 0) - mode.x) * ease;
     mode.y += (Number(world === 1) - mode.y) * ease;
     mode.z += (Number(world === 2) - mode.z) * ease;
-    mode.w += (Number(world === 3) - mode.w) * ease;
+    // Past the jobs there is always some rainbow in the water. A lot, at times.
+    mode.w +=
+      (Math.max(Number(world === 3), Number(melting), crazy * 0.3) - mode.w) *
+      ease;
     waterMat.uniforms.uTime.value = time;
+    dangerMat.opacity = 0.6 + 0.3 * Math.sin(time * 7);
     // Storm clouds overhead, lit red over the lava, and rain in the storm.
-    clouds.opacity = Math.min(1, mode.x * 0.95 + mode.y * 0.85);
-    clouds.color.set(world === 1 ? "#ff7a45" : "#9fb4cc");
+    clouds.opacity = 0.9;
+    clouds.color.lerp(
+      cloudTint.set(
+        ["#ffffff", "#56687c", "#ff7a45", "#7a6cff", "#ffffff"][world + 1],
+      ),
+      ease,
+    );
+    vault.color.copy(nowSky).multiplyScalar(1.3);
     dome.rotation.y = time * 0.012;
     if (mode.x > 0.5 && !calm)
       for (let i = 0; i < 6; i++)
@@ -2062,13 +2424,14 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
       raftMat.color.setHSL((time * 0.5) % 1, 0.9, 0.55);
     else raftMat.color.set(RAFT_COLORS[run.paint % RAFT_COLORS.length]);
 
-    // Upside down for a stretch, and a woozy roll in the loud universe.
-    const flipped = run.d > run.upside.from && run.d < run.upside.to;
-    roll +=
-      ((flipped && !calm ? Math.PI : 0) - roll) * (1 - Math.exp(-dt * 2.2));
+    // Stretches where reality melts: the colors run and the view sways and
+    // breathes. Nothing turns over.
+    roll += (Number(melting) - roll) * (1 - Math.exp(-dt * 2));
+    const trip = Math.max(roll, mode.w);
     if (!calm) {
-      camera.rotation.z += roll + Math.sin(time * 0.7) * 0.28 * mode.w;
-      camera.fov += Math.sin(time * 2) * 6 * mode.w;
+      camera.rotation.z += Math.sin(time * 0.9) * 0.17 * trip;
+      camera.fov +=
+        Math.sin(time * 2.3) * 9 * trip + Math.sin(time * 1.1) * 3 * crazy;
       camera.updateProjectionMatrix();
     }
 
@@ -2185,8 +2548,6 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
       vec.copy(raft.position).project(camera);
       return ((vec.x + 1) / 2) * width;
     },
-    /** True while the view is upside down, so left and right can be swapped. */
-    mirrored: () => Math.cos(roll) < 0,
     reset() {
       for (const entity of live.values()) retire(entity);
       live.clear();

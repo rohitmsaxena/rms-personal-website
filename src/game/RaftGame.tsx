@@ -52,7 +52,9 @@ const NEWS: Partial<Record<string, [string, string]>> = {
   surge: ["Dam release. Hold on", "surge"],
   today: ["You reached today. Reality ends here", "surge"],
   "warn portal": ["A portal. Fall in", "ufo"],
-  "warn upside": ["Gravity is optional now", "warn"],
+  "warn upside": ["Reality is melting", "warn"],
+  magnet: ["Magnet: wins come to you", "pickup"],
+  clock: ["Slow motion", "pickup"],
   "warn sky": ["The sky is cracking", "landed"],
   "warn god": ["It sees you", "over"],
   "warn universe1": ["A universe of lava", "surge"],
@@ -102,16 +104,35 @@ interface Finger {
   jumps: number;
 }
 
-export default function RaftGame({ onClose }: { onClose: () => void }) {
+/** Where the page drew its raft, and how long, when the game was launched. */
+export interface Origin {
+  x: number;
+  y: number;
+  px: number;
+}
+
+/** The overhead shot holds while the game opens out, then the camera dives. */
+const HOLD_MS = 500;
+const DIVE_MS = 1500;
+
+export default function RaftGame({
+  onClose,
+  from,
+}: {
+  onClose: () => void;
+  from?: Origin;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scoreRef = useRef<HTMLSpanElement>(null);
   const againRef = useRef<HTMLButtonElement>(null);
   const pausedRef = useRef(false);
   const roundRef = useRef(0);
+  /** The on-screen Jump and Slow buttons, for phones. */
+  const padRef = useRef({ jump: false, slow: false });
   const [lives, setLives] = useState(LIVES);
   const [ducks, setDucks] = useState(0);
-  const [hint, setHint] = useState(true);
+  const [hint, setHint] = useState(false);
   const [paused, setPaused] = useState(false);
   const [sound, setSoundOn] = useState(false);
   const [broken, setBroken] = useState(false);
@@ -126,6 +147,17 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog?.open) dialog?.showModal();
+    // The game opens like an iris, from the page's raft outwards.
+    if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const at = `at ${from.x}px ${from.y}px`;
+      dialog?.animate(
+        [
+          { clipPath: `circle(0px ${at})` },
+          { clipPath: `circle(150vmax ${at})` },
+        ],
+        { duration: 600, easing: "cubic-bezier(0.5, 0, 0.8, 0.5)" },
+      );
+    }
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     return () => {
@@ -156,6 +188,10 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
     let round = roundRef.current;
     let last = 0;
     let frame = 0;
+    // The opening dive from the page's raft down into the river.
+    const dive = from && !calm ? from : undefined;
+    let diveStart = 0;
+    let diving = true;
 
     const resize = () => scene.resize(canvas.clientWidth, canvas.clientHeight);
 
@@ -167,11 +203,9 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
         key || !finger
           ? key
           : Math.max(-1, Math.min(1, (finger.x - scene.raftScreenX()) / 36));
-      // Left stays left on screen, even when the world is upside down.
-      return scene.mirrored() ? -onScreen : onScreen;
+      return onScreen;
     };
-    const braking = () =>
-      keys.has("brake") || [...fingers.values()].some((f) => f.y - f.y0 > 50);
+    const braking = () => keys.has("brake") || padRef.current.slow;
 
     const react = (event: RunEvent, now: Run) => {
       const news =
@@ -180,7 +214,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
       if (news) play(now.over ? "over" : news[1]);
       scene.burst(event, now);
       if (event.type === "duck") setDucks(now.ducks);
-      if (event.type === "hit" || event.type === "life") setLives(now.lives);
+      if (["hit", "life", "gate"].includes(event.type)) setLives(now.lives);
       // A buzz on phones that support it.
       if (event.type === "hit")
         navigator.vibrate?.(now.over ? [80, 60, 220] : 60);
@@ -209,9 +243,26 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
       }
       const dt = Math.min(0.033, (now - last) / 1000 || 0);
       last = now;
-      const input = { steer: steering(), jump, brake: braking() };
-      jump = false;
+      const input = {
+        steer: steering(),
+        jump: jump || padRef.current.jump,
+        brake: braking(),
+      };
+      jump = padRef.current.jump = false;
       if (pausedRef.current) return scene.render(run, 0, 0);
+      diveStart ||= now;
+      const k = dive
+        ? Math.min(1, Math.max(0, now - diveStart - HOLD_MS) / DIVE_MS)
+        : 1;
+      if (k < 1) {
+        // Hold the raft still while the camera comes down. The water still flows.
+        run.t += dt;
+        return scene.render(run, 0, dt, { k, ...dive! });
+      }
+      if (diving) {
+        diving = false;
+        setHint(true);
+      }
       // Beyond the end of a run the water keeps moving, slowly.
       if (run.over) run = { ...run, d: run.d + 40 * dt, t: run.t + dt };
       for (const event of step(run, input, dt, AHEAD)) react(event, run);
@@ -245,8 +296,6 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
       if (action) keys.delete(action);
     };
     const onDown = (e: PointerEvent) => {
-      // A second finger is a jump.
-      if (fingers.size > 0) jump = true;
       fingers.set(e.pointerId, {
         x0: e.clientX,
         y0: e.clientY,
@@ -262,11 +311,6 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
       if (!finger) return;
       finger.x = e.clientX;
       finger.y = e.clientY;
-      // Each swipe up is a jump. Keep going for the backflip.
-      if (finger.y0 - finger.y > 45 * (finger.jumps + 1)) {
-        finger.jumps += 1;
-        jump = true;
-      }
     };
     const onUp = (e: PointerEvent) => fingers.delete(e.pointerId);
     const onAway = () => {
@@ -320,6 +364,8 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
     "min-h-11 rounded-full bg-raft px-6 py-2.5 font-semibold text-ink hover:bg-deep hover:text-white";
   const secondary =
     "min-h-11 px-3 py-2.5 font-semibold underline decoration-2 underline-offset-4";
+  const pad =
+    "pointer-events-auto size-20 touch-none rounded-full border-2 border-white/80 bg-ink/70 text-lg font-bold text-white select-none active:bg-raft active:text-ink";
   const pill =
     "min-h-11 rounded-full px-4 font-semibold text-ink hover:bg-raft";
 
@@ -331,7 +377,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
         e.preventDefault();
         onClose();
       }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-none bg-deep select-none"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-none bg-deep select-none backdrop:bg-transparent"
     >
       <canvas
         ref={canvasRef}
@@ -357,7 +403,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
           </span>
           {ducks > 0 && (
             <span>
-              {ducks} {ducks === 1 ? "duck" : "ducks"}
+              {ducks} {ducks === 1 ? "win" : "wins"}
             </span>
           )}
         </div>
@@ -396,17 +442,46 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
         </p>
       )}
 
+      {!result && !paused && !broken && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pointer-fine:hidden">
+          <button
+            type="button"
+            className={pad}
+            onPointerDown={() => {
+              padRef.current.slow = true;
+              setHint(false);
+            }}
+            onPointerUp={() => (padRef.current.slow = false)}
+            onPointerLeave={() => (padRef.current.slow = false)}
+            onPointerCancel={() => (padRef.current.slow = false)}
+          >
+            Slow
+          </button>
+          <button
+            type="button"
+            className={pad}
+            onPointerDown={() => {
+              padRef.current.jump = true;
+              setHint(false);
+            }}
+          >
+            Jump
+          </button>
+        </div>
+      )}
+
       {hint && !result && !paused && !broken && (
         <p className="pointer-events-none absolute inset-x-4 top-[30%] text-center">
           <span className="inline-block max-w-[24rem] rounded-2xl bg-ink/85 px-5 py-3 text-lg font-bold text-white">
             <span className="hidden pointer-fine:inline">
-              Arrow keys steer. Space jumps, twice for a backflip. Down arrow
-              brakes.
+              Arrow keys steer, Space jumps, down arrow slows.
             </span>
             <span className="pointer-fine:hidden">
-              Drag to steer. Swipe up to jump, twice for a backflip. Swipe down
-              to brake.
+              Drag to steer. Jump and Slow are below.
             </span>
+            <br />
+            <span className="text-[#39ff88]">Green glow: grab it.</span>{" "}
+            <span className="text-[#ff8080]">Red ring: dodge it.</span>
           </span>
         </p>
       )}
@@ -456,7 +531,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
           </p>
           <p className="text-muted">
             {result.meters.toLocaleString()} m, {result.ducks}{" "}
-            {result.ducks === 1 ? "duck" : "ducks"}, {result.flips}{" "}
+            {result.ducks === 1 ? "win" : "wins"}, {result.flips}{" "}
             {result.flips === 1 ? "backflip" : "backflips"}
           </p>
           {!result.record && (
