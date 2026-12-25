@@ -94,7 +94,7 @@ function Launch({
 
 /**
  * An invisible button that rides on the raft. The first click asks, the
- * second asks again, and a yes launches the game.
+ * second asks again, and the third launches the game.
  */
 const RaftButton = forwardRef<HTMLDivElement, { onNudge: () => void }>(
   function RaftButton({ onNudge }, ref) {
@@ -155,26 +155,8 @@ const RaftButton = forwardRef<HTMLDivElement, { onNudge: () => void }>(
           <p role="status">
             {asked === 1 && "Are you sure?"}
             {asked === 2 &&
-              "Really? There's a kraken in there. And meteors. Legal has not signed off on this."}
+              "Really? There's a kraken in there. And meteors. Legal has not signed off on this. Poke the raft again if you must."}
           </p>
-          {asked === 2 && (
-            <p className="mt-2 flex gap-2">
-              <button
-                type="button"
-                onClick={go}
-                className="min-h-11 rounded-full bg-ink px-5 font-semibold text-white hover:bg-deep"
-              >
-                Yes, launch
-              </button>
-              <button
-                type="button"
-                onClick={() => setAsked(0)}
-                className="min-h-11 rounded-full px-4 font-semibold underline decoration-2 underline-offset-4"
-              >
-                No
-              </button>
-            </p>
-          )}
         </div>
         {launch && <Launch x={launch.x} y={launch.y} onDone={start} />}
         {playing && (
