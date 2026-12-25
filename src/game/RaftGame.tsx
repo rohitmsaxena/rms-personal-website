@@ -130,9 +130,11 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
     };
 
     const steering = () => {
-      const left = keys.has("left") || [...touches.values()].includes(-1);
-      const right = keys.has("right") || [...touches.values()].includes(1);
-      return Number(right) - Number(left);
+      const key = Number(keys.has("right")) - Number(keys.has("left"));
+      const finger = [...touches.values()].pop();
+      if (key || finger === undefined || !run) return key;
+      // On a touch screen the raft heads for wherever the finger is.
+      return Math.max(-1, Math.min(1, (finger - run.x) / 36));
     };
 
     const react = (event: RunEvent, now: Run) => {
@@ -156,6 +158,9 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
           });
         }
       }
+      // A buzz on phones that support it.
+      if (event.type === "hit")
+        navigator.vibrate?.(now.over ? [80, 60, 220] : 60);
       if (event.type === "hit" && now.over) {
         const meters = Math.floor(now.d / PX_PER_METER);
         const record = meters > readBest();
@@ -214,13 +219,12 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
       if (s) keys.delete(s);
     };
     const onDown = (e: PointerEvent) => {
-      touches.set(e.pointerId, e.clientX < canvas.clientWidth / 2 ? -1 : 1);
+      touches.set(e.pointerId, e.clientX);
       canvas.setPointerCapture(e.pointerId);
       setHint(false);
     };
     const onMove = (e: PointerEvent) => {
-      if (touches.has(e.pointerId))
-        touches.set(e.pointerId, e.clientX < canvas.clientWidth / 2 ? -1 : 1);
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, e.clientX);
     };
     const onUp = (e: PointerEvent) => touches.delete(e.pointerId);
     const onAway = () => {
@@ -281,13 +285,13 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
         e.preventDefault();
         onClose();
       }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-shallow select-none"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-shallow select-none overscroll-none"
     >
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none"
         role="img"
-        aria-label="A raft on a river, seen from above. Steer around rocks and logs with the left and right arrow keys."
+        aria-label="A raft on a river, seen from above. Steer around rocks and logs with the arrow keys, or by dragging a finger."
       />
 
       <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-2 p-3 sm:p-5">
@@ -354,7 +358,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
             Steer with the left and right arrow keys
           </span>
           <span className="pointer-fine:hidden">
-            Hold the left or right side to steer
+            Touch and drag. The raft follows your finger
           </span>
         </p>
       )}
