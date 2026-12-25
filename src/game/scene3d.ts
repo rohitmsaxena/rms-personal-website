@@ -110,15 +110,18 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     return null;
   }
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  // Film-like contrast: brights roll off softly and shade has depth.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
 
   const DAY = new THREE.Color("#bfe6ee");
   const scene = new THREE.Scene();
   const sky = DAY.clone();
   scene.background = sky;
-  scene.fog = new THREE.Fog(sky, 70, 245);
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1200);
-  const hemi = new THREE.HemisphereLight("#ffffff", "#6b5a48", 1.6);
-  const sun = new THREE.DirectionalLight("#fff1d0", 2.4);
+  scene.fog = new THREE.Fog(sky, 90, 300);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 2200);
+  const hemi = new THREE.HemisphereLight("#dcefff", "#6b5a48", 1.15);
+  const sun = new THREE.DirectionalLight("#fff1d0", 3.4);
   sun.position.set(-50, 80, 40);
   scene.add(hemi, sun);
 
@@ -135,6 +138,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     uniforms: {
       uTime: { value: 0 },
       uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uEye: { value: 10 },
       uFog: { value: sky },
       uNear: { value: 70 },
       uFar: { value: 245 },
@@ -153,7 +157,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform float uTime, uNear, uFar;
+      uniform float uTime, uNear, uFar, uEye;
       uniform vec4 uMode;
       uniform vec3 uFog;
       varying vec3 vInfo;
@@ -170,14 +174,18 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         float streak = smoothstep(0.55, 0.95, n(vec2(vInfo.x * 16.0, flow * 0.09)));
         float edge = smoothstep(0.8, 1.0, abs(vInfo.x)) * (0.55 + 0.45 * n(vec2(vInfo.x * 40.0, flow * 0.5)));
         float chop = smoothstep(0.3, 0.9, n(vec2(vInfo.x * 22.0, flow * 0.7)));
-        float foam = clamp(vInfo.z * (0.45 + 0.55 * chop) * 1.4 + edge + streak * 0.3, 0.0, 1.0);
-        vec3 col = mix(vec3(0.02, 0.17, 0.22), vec3(0.07, 0.42, 0.47), big);
-        col += vec3(0.3, 0.4, 0.4) * pow(n(vec2(vInfo.x * 9.0 + uTime * 0.3, flow * 0.25)), 6.0);
-        col = mix(col, vec3(0.94, 1.0, 1.0), foam);
-        // Beyond the jobs: stormy and glossy, then lava, a neon void, a rainbow.
+        float foam = clamp(vInfo.z * (0.45 + 0.55 * chop) * 1.4 + edge + streak * 0.16, 0.0, 1.0);
+        // Water tilts with its ripples. The flatter the view, the more sky it shows.
         float w0 = n(vec2(vInfo.x * 8.0, flow * 0.3));
         vec2 tilt = vec2(w0 - n(vec2(vInfo.x * 8.0 + 0.35, flow * 0.3)), w0 - n(vec2(vInfo.x * 8.0, flow * 0.3 + 0.35)));
-        float mirror = clamp(pow(1.0 - 9.0 / (vDepth + 9.0), 2.0) + tilt.x * 0.9, 0.0, 1.0);
+        // uEye is how high the camera is, so looking straight down shows no sky.
+        float mirror = clamp(pow(1.0 - min(1.0, uEye / vDepth), 2.0) + tilt.x * 0.9, 0.0, 1.0);
+        vec3 col = mix(vec3(0.0, 0.09, 0.12), vec3(0.02, 0.3, 0.33), big);
+        vec3 above = mix(uFog, vec3(0.2, 0.42, 0.72), 0.65);
+        col = mix(col, above + vec3(0.2, 0.25, 0.3) * tilt.y * 2.0, mirror * 0.38);
+        col += vec3(1.0, 0.96, 0.88) * pow(n(vec2(vInfo.x * 30.0, flow * 0.9)), 9.0) * 1.1;
+        col = mix(col, vec3(0.94, 1.0, 1.0), foam);
+        // Beyond the jobs: stormy and glossy, then lava, a neon void, a rainbow.
         vec3 real = mix(vec3(0.005, 0.035, 0.06), uFog * 1.3 + vec3(0.25, 0.3, 0.4) * tilt.y * 2.0, mirror * 0.9);
         real += vec3(0.75, 0.85, 1.0) * pow(n(vec2(vInfo.x * 30.0, flow * 0.9)), 9.0) * 1.6;
         real += vec3(0.9, 0.95, 1.0) * pow(max(0.0, 1.0 - abs(vInfo.x + tilt.x * 2.0) * 2.2), 3.0) * pow(n(vec2(vInfo.x * 55.0, flow * 1.7)), 5.0) * 1.2;
@@ -194,6 +202,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         col = mix(col, rainbow * (0.55 + 0.45 * big) + foam * 0.4, uMode.w * 0.85);
         col = mix(col, uFog, smoothstep(uNear, uFar, vDepth));
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
@@ -242,12 +251,13 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     width: number,
     height: number,
     shade: (x: number, y: number) => number,
+    start = "#808080",
   ) => {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const c = canvas.getContext("2d")!;
-    c.fillStyle = "#808080";
+    c.fillStyle = start;
     c.fillRect(0, 0, width, height);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -294,7 +304,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     bumpScale: 2.5,
   });
   landSmooth.side = THREE.DoubleSide;
-  let smooth = false;
+  const smooth = true;
   const strip = (cols: number) => {
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(ROWS * cols * 3);
@@ -484,18 +494,42 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   heavens.add(new THREE.Points(starGeo, starMat), sunBall, moon);
 
   const clouds = new THREE.MeshBasicMaterial({
-    map: grey(512, 256, (x, y) => {
-      const u = Math.abs(x - 256) / 35;
-      const v = y / 35;
-      const billow = cloudy(u + cloudy(u * 0.5, v * 0.5) * 2.5, v);
-      return 25 + Math.pow(billow, 1.6) * 330 * (0.35 + y / 350);
-    }),
+    alphaMap: grey(
+      512,
+      256,
+      (x, y) => {
+        const u = Math.abs(x - 256) / 35;
+        const v = y / 35;
+        const billow = cloudy(u + cloudy(u * 0.5, v * 0.5) * 2.5, v);
+        return Math.max(0, billow - 0.46) * 700 * (0.5 + y / 400);
+      },
+      "#000000",
+    ),
     side: THREE.BackSide,
     fog: false,
     transparent: true,
     opacity: 0,
     depthWrite: false,
   });
+  const gradient = paint(4, 256, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, "#2f6fc4");
+    g.addColorStop(0.36, "#7fb4e6");
+    g.addColorStop(0.5, "#e3f1f9");
+    g.addColorStop(1, "#ffffff");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 4, 256);
+  });
+  const vault = new THREE.MeshBasicMaterial({
+    map: gradient,
+    side: THREE.BackSide,
+    fog: false,
+    depthWrite: false,
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1000, 24, 16), vault);
+  skyDome.renderOrder = -2;
+  heavens.add(skyDome);
+  const cloudTint = new THREE.Color("#ffffff");
   const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), clouds);
   dome.renderOrder = -1;
   heavens.add(dome);
@@ -618,11 +652,13 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   // The rule of the river: a red ring means dodge it, a green glow means grab it.
   const dangerMat = glow("#ff2d2d", 0.8);
   const goodMat = glow("#39ff88", 0.95);
+  dangerMat.toneMapped = goodMat.toneMapped = false;
   const beamGeo = new THREE.CylinderGeometry(1.5, 1.5, 11, 16, 1, true);
   const goodBeam = new THREE.MeshBasicMaterial({
     color: "#39ff88",
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.2,
+    toneMapped: false,
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
@@ -1077,41 +1113,87 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
    */
   function win(zone: number, g: THREE.Group) {
     const green = tone("#16a34a");
+    const dark = tone("#10282d");
     if (zone === 0) {
-      // eMetric: a gold star.
-      put(goldStar, gold, g, 0, 1.8);
+      // eMetric: a trophy for top marks.
+      put(cyl(0.75, 0.4, 1, 20), gold, g, 0, 2.2);
+      put(cyl(0.12, 0.12, 0.6, 10), gold, g, 0, 1.45);
+      put(cyl(0.55, 0.65, 0.3, 20), dark, g, 0, 1.05);
+      for (const side of [-1, 1])
+        put(
+          new THREE.TorusGeometry(0.32, 0.07, 8, 16),
+          gold,
+          g,
+          side * 0.8,
+          2.25,
+        );
     } else if (zone === 1) {
-      // HEB pharmacy: a prescription filled.
-      put(box(1.5, 0.5, 0.4), white, g, 0, 1.8);
-      put(box(0.5, 1.5, 0.4), white, g, 0, 1.8);
+      // HEB pharmacy: a prescription, filled.
+      put(
+        cyl(0.6, 0.6, 1.2, 20),
+        tone("#f59e0b", { transparent: true, opacity: 0.85, roughness: 0.2 }),
+        g,
+        0,
+        1.6,
+      );
+      put(cyl(0.66, 0.66, 0.4, 20), white, g, 0, 2.4);
+      put(cyl(0.61, 0.61, 0.55, 20), white, g, 0, 1.6);
     } else if (zone === 2) {
-      // iHeartMedia: a gold record.
-      put(cyl(1, 1, 0.12, 28), gold, g, 0, 1.8).rotation.x = Math.PI / 2;
-      put(cyl(0.35, 0.35, 0.16, 16), tone("#111827"), g, 0, 1.8).rotation.x =
-        Math.PI / 2;
-    } else if (zone === 3) {
-      // Target: a device that onboarded itself.
-      put(cyl(1, 1, 0.2, 24), green, g, 0, 1.8).rotation.x = Math.PI / 2;
-      for (const z of [-0.14, 0.14]) {
-        put(box(0.22, 0.6, 0.06), white, g, -0.35, 1.6, z).rotation.z = 0.75;
-        put(box(0.22, 1.1, 0.06), white, g, 0.2, 1.85, z).rotation.z = -0.6;
+      // iHeartMedia: a golden note.
+      for (const x of [-0.55, 0.55]) {
+        put(ball, gold, g, x, 1.25).scale.set(0.42, 0.32, 0.42);
+        put(cyl(0.08, 0.08, 1.5, 8), gold, g, x + 0.36, 1.95);
       }
+      put(box(1.25, 0.28, 0.2), gold, g, 0.36, 2.65);
+    } else if (zone === 3) {
+      // Target: a device that onboarded itself, first time.
+      put(cyl(0.7, 0.75, 1.1, 24), white, g, 0, 1.6);
+      const ring = put(
+        new THREE.TorusGeometry(0.64, 0.09, 8, 24),
+        glow("#39ff88"),
+        g,
+        0,
+        2.16,
+      );
+      ring.rotation.x = Math.PI / 2;
+      put(cyl(0.3, 0.3, 0.05, 16), lit("#39ff88"), g, 0, 2.17);
     } else if (zone === 4) {
-      // Revacomm: a medal.
-      put(box(0.55, 0.9, 0.08), panel, g, 0, 2.3);
-      put(cyl(0.7, 0.7, 0.15, 20), gold, g, 0, 1.5).rotation.x = Math.PI / 2;
+      // Revacomm: a flight helmet.
+      put(ball, white, g, 0, 1.8).scale.setScalar(0.85);
+      const visor = put(
+        ball,
+        tone("#0f172a", { roughness: 0.05, metalness: 0.6 }),
+        g,
+        0,
+        1.75,
+        -0.28,
+      );
+      visor.scale.set(0.74, 0.42, 0.66);
+      put(box(0.2, 0.5, 1.5), red, g, 0, 2.4);
     } else if (zone === 5) {
       // XeroShoes: a piece of the cloud.
       put(ball, white, g, -0.6, 1.7).scale.setScalar(0.7);
       put(ball, white, g, 0.1, 1.9).scale.setScalar(0.9);
       put(ball, white, g, 0.8, 1.65).scale.setScalar(0.6);
+      put(ball, white, g, 0.1, 1.55, 0.4).scale.setScalar(0.6);
     } else if (zone === 6) {
-      // OneMain: money saved.
-      put(box(1.7, 0.5, 0.9), green, g, 0, 1.7);
-      put(box(0.4, 0.52, 0.92), tone("#bbf7d0"), g, 0, 1.7);
+      // OneMain: money saved, by the bundle.
+      [0, 1, 2].forEach((i) => {
+        const y = 1.3 + i * 0.5;
+        const turn = (i - 1) * 0.25;
+        put(box(1.6, 0.46, 0.9), green, g, 0, y).rotation.y = turn;
+        put(box(0.4, 0.48, 0.92), tone("#bbf7d0"), g, 0, y).rotation.y = turn;
+      });
     } else if (zone === 8) {
       // Slingshot: tokens saved.
       put(new THREE.OctahedronGeometry(0.85), lit("#22d3ee"), g, 0, 1.8);
+      put(
+        new THREE.TorusGeometry(1.15, 0.06, 6, 28),
+        glow("#22d3ee"),
+        g,
+        0,
+        1.8,
+      ).rotation.x = 1.2;
     } else return false;
     return true;
   }
@@ -1120,19 +1202,17 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   function oddity(zone: number, g: THREE.Group): Model["tick"] | boolean {
     const orange = tone("#f97316");
     if (zone === 0) {
-      // A test paper that did not go well.
-      const sheet = put(
-        box(1.7, 2.2, 0.08),
-        sign("F-", "#ffffff", "#e0382b", false),
-        g,
-        0,
-        1.2,
-      );
-      sheet.rotation.set(-0.2, 0.3, 0.1);
+      // A failing grade, in block capitals.
+      const letter = new THREE.Group();
+      g.add(letter);
+      put(box(0.6, 2.6, 0.7), red, letter, -0.5, 1.3);
+      put(box(1.5, 0.6, 0.7), red, letter, 0.25, 2.3);
+      put(box(1.1, 0.55, 0.7), red, letter, 0.05, 1.35);
+      letter.rotation.set(0, 0.3, 0.12);
     } else if (zone === 1) {
       // A wet floor sign.
       for (const side of [-1, 1])
-        put(box(1.3, 2, 0.08), yellow, g, 0, 1, side * 0.32).rotation.x =
+        put(box(1.3, 2, 0.22), yellow, g, 0, 1, side * 0.4).rotation.x =
           side * -0.32;
     } else if (zone === 2) {
       // A radio mast.
@@ -1483,22 +1563,21 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
       for (const side of [-1, 1])
         part(cyl(0.28, 0.28, 0.6, 10), white, g).position.set(side * 0.8, 2, 0);
     } else if (t.kind === "clock") {
-      const face = part(cyl(1, 1, 0.25, 24), white, g);
-      face.rotation.x = Math.PI / 2;
-      face.position.y = 1.9;
-      part(
-        new THREE.TorusGeometry(1, 0.13, 8, 24),
-        tone("#10282d"),
-        g,
-      ).position.y = 1.9;
-      for (const z of [-0.15, 0.15]) {
-        part(box(0.12, 0.75, 0.05), tone("#10282d"), g).position.set(0, 2.2, z);
-        part(box(0.5, 0.12, 0.05), tone("#10282d"), g).position.set(
-          0.22,
-          1.9,
-          z,
-        );
-      }
+      // An hourglass.
+      const glass = std("#e8fbff", {
+        transparent: true,
+        opacity: 0.55,
+        roughness: 0.1,
+      });
+      const top = part(new THREE.ConeGeometry(0.7, 1, 16), glass, g);
+      top.rotation.x = Math.PI;
+      top.position.y = 2.4;
+      part(new THREE.ConeGeometry(0.7, 1, 16), glass, g).position.y = 1.4;
+      part(new THREE.ConeGeometry(0.45, 0.5, 16), yellow, g).position.y = 1.15;
+      for (const y of [0.85, 2.95])
+        part(cyl(0.85, 0.85, 0.16, 16), barkMat, g).position.y = y;
+      for (const x of [-0.7, 0.7])
+        part(cyl(0.06, 0.06, 2.1, 6), barkMat, g).position.set(x, 1.9, 0);
     } else if (t.kind === "paint") {
       const lid = glow("#ff5a3c");
       part(
@@ -2255,8 +2334,9 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
       fov = TOP_FOV + (baseFov - TOP_FOV) * dive;
     }
     const haze = scene.fog as THREE.Fog;
-    haze.near = 70 + (1 - dive) * 2500;
-    haze.far = 245 + (1 - dive) * 3000;
+    haze.near = 90 + (1 - dive) * 2500;
+    haze.far = 300 + (1 - dive) * 3000;
+    waterMat.uniforms.uEye.value = Math.max(1, camera.position.y - ground);
     waterMat.uniforms.uNear.value = haze.near;
     waterMat.uniforms.uFar.value = haze.far;
     const fast = run.turbo > 0 || run.surge > 0 ? 16 : 0;
@@ -2271,10 +2351,6 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     const world = crazy > 0 ? run.universe % 4 : -1;
     const hue = (time * 0.12) % 1;
     const ease = 1 - Math.exp(-dt * 2.5);
-    if (smooth !== wild > -300) {
-      smooth = wild > -300;
-      builtAt = NaN;
-    }
     flash = Math.max(0, flash - dt);
     if (crazy > 0.6 && !calm && flash === 0 && Math.random() < dt * 0.3)
       flash = 0.18;
@@ -2301,9 +2377,9 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     land.color.lerp(wantLand, ease);
     landSmooth.color.copy(land.color);
     sky.copy(nowSky).lerp(WHITE, bolt * 0.5);
-    hemi.intensity += ((world < 0 ? 1.6 : style[2]) - hemi.intensity) * ease;
+    hemi.intensity += ((world < 0 ? 1.15 : style[2]) - hemi.intensity) * ease;
     hemi.groundColor.set(world === 1 ? "#ff5a1f" : "#6b5a48");
-    sun.intensity += ((world < 0 ? 2.4 : style[3]) - sun.intensity) * ease;
+    sun.intensity += ((world < 0 ? 3.4 : style[3]) - sun.intensity) * ease;
     hemi.intensity += bolt * 3;
     starMat.opacity += ((world < 0 ? 0 : style[4]) - starMat.opacity) * ease;
     moonMat.opacity = starMat.opacity;
@@ -2322,8 +2398,14 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     waterMat.uniforms.uTime.value = time;
     dangerMat.opacity = 0.6 + 0.3 * Math.sin(time * 7);
     // Storm clouds overhead, lit red over the lava, and rain in the storm.
-    clouds.opacity = Math.min(1, mode.x * 0.95 + mode.y * 0.85);
-    clouds.color.set(world === 1 ? "#ff7a45" : "#9fb4cc");
+    clouds.opacity = 0.9;
+    clouds.color.lerp(
+      cloudTint.set(
+        ["#ffffff", "#56687c", "#ff7a45", "#7a6cff", "#ffffff"][world + 1],
+      ),
+      ease,
+    );
+    vault.color.copy(nowSky).multiplyScalar(1.3);
     dome.rotation.y = time * 0.012;
     if (mode.x > 0.5 && !calm)
       for (let i = 0; i < 6; i++)
