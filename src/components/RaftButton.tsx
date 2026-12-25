@@ -47,6 +47,9 @@ const RaftButton = forwardRef<HTMLDivElement, { onNudge: () => void }>(
           ref={buttonRef}
           type="button"
           onClick={click}
+          // Start fetching the game as soon as someone shows interest.
+          onPointerEnter={() => void loadGame()}
+          onFocus={() => void loadGame()}
           aria-label="Raft"
           className="absolute -top-8 -left-7 h-16 w-14 cursor-pointer touch-manipulation rounded-full select-none focus-visible:outline-3 focus-visible:outline-raft"
         />

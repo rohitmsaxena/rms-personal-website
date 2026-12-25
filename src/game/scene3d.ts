@@ -228,20 +228,56 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     }
     return sum;
   };
+  // Textures worked out in the background, a few thousand pixels a frame, so
+  // the game doesn't have to wait for them before it starts.
+  interface Slow {
+    c: CanvasRenderingContext2D;
+    image: ImageData;
+    shade: (x: number, y: number) => number;
+    next: number;
+    texture: THREE.CanvasTexture;
+  }
+  const developing: Slow[] = [];
   const grey = (
     width: number,
     height: number,
     shade: (x: number, y: number) => number,
-  ) =>
-    paint(width, height, (c) => {
-      const image = c.createImageData(width, height);
-      for (let y = 0; y < height; y++)
-        for (let x = 0; x < width; x++) {
-          const v = Math.max(0, Math.min(255, shade(x, y)));
-          image.data.set([v, v, v, 255], (y * width + x) * 4);
-        }
-      c.putImageData(image, 0, 0);
+  ) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const c = canvas.getContext("2d")!;
+    c.fillStyle = "#808080";
+    c.fillRect(0, 0, width, height);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    developing.push({
+      c,
+      image: c.getImageData(0, 0, width, height),
+      shade,
+      next: 0,
+      texture,
     });
+    return texture;
+  };
+  function develop(pixels: number) {
+    const job = developing[0];
+    if (!job) return;
+    const { width, height, data } = job.image;
+    const end = Math.min(width * height, job.next + pixels);
+    for (let i = job.next; i < end; i++) {
+      const v = Math.max(
+        0,
+        Math.min(255, job.shade(i % width, (i / width) | 0)),
+      );
+      data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
+    }
+    job.next = end;
+    if (end < width * height) return;
+    job.c.putImageData(job.image, 0, 0);
+    job.texture.needsUpdate = true;
+    developing.shift();
+  }
   // Layered, pitted rock. Mirrored so it tiles.
   const rockTex = grey(256, 256, (x, y) => {
     const u = Math.abs(x - 128) / 16;
@@ -448,11 +484,11 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   heavens.add(new THREE.Points(starGeo, starMat), sunBall, moon);
 
   const clouds = new THREE.MeshBasicMaterial({
-    map: grey(1024, 512, (x, y) => {
-      const u = Math.abs(x - 512) / 70;
-      const v = y / 70;
+    map: grey(512, 256, (x, y) => {
+      const u = Math.abs(x - 256) / 35;
+      const v = y / 35;
       const billow = cloudy(u + cloudy(u * 0.5, v * 0.5) * 2.5, v);
-      return 25 + Math.pow(billow, 1.6) * 330 * (0.35 + y / 700);
+      return 25 + Math.pow(billow, 1.6) * 330 * (0.35 + y / 350);
     }),
     side: THREE.BackSide,
     fog: false,
@@ -1855,6 +1891,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     const k = intro ? intro.k : 1;
     // From straight above, more of the river behind the raft is in view.
     const back0 = k < 1 ? 900 : BACK;
+    develop(5000);
     const time = run.t;
     const k0 = Math.floor((run.d - back0) / STEP);
     const made = run.falls.length + run.islands.length;
