@@ -50,7 +50,15 @@ const NEWS: Partial<Record<string, [string, string]>> = {
   "warn kraken": ["Something is down there", "warn"],
   "warn narrows": ["The canyon narrows", "warn"],
   surge: ["Dam release. Hold on", "surge"],
-  today: ["You reached today. Welcome to the multiverse", "surge"],
+  today: ["You reached today. Reality ends here", "surge"],
+  "warn portal": ["A portal. Fall in", "ufo"],
+  "warn upside": ["Gravity is optional now", "warn"],
+  "warn sky": ["The sky is cracking", "landed"],
+  "warn god": ["It sees you", "over"],
+  "warn universe1": ["A universe of lava", "surge"],
+  "warn universe2": ["A universe with nothing in it", "surge"],
+  "warn universe3": ["A very loud universe", "surge"],
+  "warn universe0": ["Somewhere stormy again", "surge"],
   "gate eMetric": ["eMetric: pop quiz ahead", "pickup"],
   "gate HEB": ["HEB: loose prescriptions in aisle 5", "pickup"],
   "gate iHeartMedia": ["iHeartMedia: unskippable ad breaks", "pickup"],
@@ -154,9 +162,13 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
     const steering = () => {
       const key = Number(keys.has("right")) - Number(keys.has("left"));
       const finger = [...fingers.values()].pop();
-      if (key || !finger) return key;
       // On a touch screen the raft heads for wherever the finger is.
-      return Math.max(-1, Math.min(1, (finger.x - scene.raftScreenX()) / 36));
+      const onScreen =
+        key || !finger
+          ? key
+          : Math.max(-1, Math.min(1, (finger.x - scene.raftScreenX()) / 36));
+      // Left stays left on screen, even when the world is upside down.
+      return scene.mirrored() ? -onScreen : onScreen;
     };
     const braking = () =>
       keys.has("brake") || [...fingers.values()].some((f) => f.y - f.y0 > 50);

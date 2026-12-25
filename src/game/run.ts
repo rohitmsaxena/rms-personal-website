@@ -85,6 +85,9 @@ export interface Shape {
 export interface Fall {
   d: number;
   drop: number;
+  /** A drop so deep it lands in another universe. */
+  portal?: boolean;
+  done?: boolean;
 }
 
 export type Cause = "water" | "meteor" | "ufo" | "whirl" | "kraken" | "sky";
@@ -178,6 +181,11 @@ export interface Run {
   shape: Shape;
   /** True while the river is squeezed into a gorge. */
   narrow: boolean;
+  /** How many portals the raft has fallen through. */
+  universe: number;
+  /** The stretch of river where up and down swap. */
+  upside: { from: number; to: number };
+  wild: number;
   nextEvent: number;
   eventCount: number;
   lastEvent: string;
@@ -285,6 +293,9 @@ export function newRun(random: () => number = Math.random): Run {
       ],
     },
     narrow: false,
+    universe: 0,
+    upside: { from: 0, to: 0 },
+    wild: 0,
     nextEvent: 1500,
     eventCount: 0,
     lastEvent: "",
@@ -306,9 +317,16 @@ function addEvent(run: Run, d: number) {
   let kind = EVENTS[run.eventCount];
   while (!kind || (run.eventCount >= EVENTS.length && kind === run.lastEvent))
     kind = EVENTS[Math.floor(random() * EVENTS.length)];
+  const wild = d > LAST_BANNER;
+  if (wild) {
+    // Past the last gate: gravity flips, then a portal, over and over.
+    const turn = run.wild++ % 4;
+    if (turn === 1) kind = "upside";
+    else if (turn === 3) kind = "portal";
+    else if (kind === "falls") kind = "meteor";
+  }
   run.eventCount += 1;
   run.lastEvent = kind;
-  const wild = d > LAST_BANNER;
   let length = 120;
 
   /** Hazards that come one after another, on alternating sides. */
@@ -378,6 +396,12 @@ function addEvent(run: Run, d: number) {
       { kind: "rocket", d: d1 - 130, x: lane(d1 - 130, -easy), r: 14 },
     );
     length = d1 - d + 140;
+  } else if (kind === "portal") {
+    run.falls.push({ d: d + 220, drop: 2300 + random() * 400, portal: true });
+    length = 2150;
+  } else if (kind === "upside") {
+    run.upside = { from: d + 60, to: d + 1700 };
+    length = 100;
   } else if (kind === "falls") {
     run.falls.push({ d: d + 200, drop: 190 + random() * 150 });
     length = 680;
@@ -624,6 +648,29 @@ export function step(run: Run, input: Input, dt: number, ahead: number) {
   const height = run.alt - ground;
   run.airborne = height > 12;
   if (!run.airborne) run.canFlip = true;
+  for (const fall of run.falls)
+    if (
+      fall.portal &&
+      !fall.done &&
+      !run.airborne &&
+      run.d > fall.d + FALL_RUN
+    ) {
+      fall.done = true;
+      run.universe += 1;
+      run.safe = Math.max(run.safe, 1.5);
+      events.push({
+        type: "warn",
+        x: run.x,
+        d: run.d,
+        what: `universe${run.universe % 4}`,
+      });
+    }
+  for (const [after, what] of [
+    [1200, "sky"],
+    [2400, "god"],
+  ] as const)
+    if (before < LAST_BANNER + after && run.d >= LAST_BANNER + after)
+      events.push({ type: "warn", x: run.x, d: run.d, what });
 
   // A meteor lands a moment before the raft gets there, and stays as a rock.
   run.meteors = run.meteors.filter((m) => {
