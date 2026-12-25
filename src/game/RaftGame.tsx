@@ -102,7 +102,24 @@ interface Finger {
   jumps: number;
 }
 
-export default function RaftGame({ onClose }: { onClose: () => void }) {
+/** Where the page drew its raft, and how long, when the game was launched. */
+export interface Origin {
+  x: number;
+  y: number;
+  px: number;
+}
+
+/** The overhead shot holds while the game opens out, then the camera dives. */
+const HOLD_MS = 500;
+const DIVE_MS = 1500;
+
+export default function RaftGame({
+  onClose,
+  from,
+}: {
+  onClose: () => void;
+  from?: Origin;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scoreRef = useRef<HTMLSpanElement>(null);
@@ -111,7 +128,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
   const roundRef = useRef(0);
   const [lives, setLives] = useState(LIVES);
   const [ducks, setDucks] = useState(0);
-  const [hint, setHint] = useState(true);
+  const [hint, setHint] = useState(false);
   const [paused, setPaused] = useState(false);
   const [sound, setSoundOn] = useState(false);
   const [broken, setBroken] = useState(false);
@@ -126,6 +143,17 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog?.open) dialog?.showModal();
+    // The game opens like an iris, from the page's raft outwards.
+    if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const at = `at ${from.x}px ${from.y}px`;
+      dialog?.animate(
+        [
+          { clipPath: `circle(0px ${at})` },
+          { clipPath: `circle(150vmax ${at})` },
+        ],
+        { duration: 600, easing: "cubic-bezier(0.5, 0, 0.8, 0.5)" },
+      );
+    }
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     return () => {
@@ -156,6 +184,10 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
     let round = roundRef.current;
     let last = 0;
     let frame = 0;
+    // The opening dive from the page's raft down into the river.
+    const dive = from && !calm ? from : undefined;
+    let diveStart = 0;
+    let diving = true;
 
     const resize = () => scene.resize(canvas.clientWidth, canvas.clientHeight);
 
@@ -212,6 +244,19 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
       const input = { steer: steering(), jump, brake: braking() };
       jump = false;
       if (pausedRef.current) return scene.render(run, 0, 0);
+      diveStart ||= now;
+      const k = dive
+        ? Math.min(1, Math.max(0, now - diveStart - HOLD_MS) / DIVE_MS)
+        : 1;
+      if (k < 1) {
+        // Hold the raft still while the camera comes down. The water still flows.
+        run.t += dt;
+        return scene.render(run, 0, dt, { k, ...dive! });
+      }
+      if (diving) {
+        diving = false;
+        setHint(true);
+      }
       // Beyond the end of a run the water keeps moving, slowly.
       if (run.over) run = { ...run, d: run.d + 40 * dt, t: run.t + dt };
       for (const event of step(run, input, dt, AHEAD)) react(event, run);
@@ -331,7 +376,7 @@ export default function RaftGame({ onClose }: { onClose: () => void }) {
         e.preventDefault();
         onClose();
       }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-none bg-deep select-none"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-none bg-deep select-none backdrop:bg-transparent"
     >
       <canvas
         ref={canvasRef}

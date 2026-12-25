@@ -25,6 +25,19 @@ const S = 0.1;
 const STEP = 16;
 const ROWS = 176;
 const BACK = 220;
+/** The raft model, bow to stern. */
+const RAFT_LENGTH = 5.73;
+/** A long lens for the opening shot, so the river looks like a map. */
+const TOP_FOV = 18;
+
+/** The opening dive: `k` runs from 0 to 1. The rest is where the page drew its raft. */
+export interface Intro {
+  k: number;
+  x: number;
+  y: number;
+  /** The page raft's length in pixels. */
+  px: number;
+}
 /** How far ahead the game must lay out the river for it to be drawn. */
 export const AHEAD = 2800;
 const COLS = 9;
@@ -121,7 +134,7 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },
-      uMode: { value: new THREE.Vector4() },
+      uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
       uFog: { value: sky },
       uNear: { value: 70 },
       uFar: { value: 245 },
@@ -1781,6 +1794,8 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
   let flash = 0;
   let overFor = 0;
   let roll = 0;
+  const aim = new THREE.Vector3();
+  const topEye = new THREE.Vector3();
   const wantSky = new THREE.Color();
   const wantLand = new THREE.Color();
   const nowSky = DAY.clone();
@@ -1836,9 +1851,12 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
         });
   }
 
-  function render(run: Run, steer: number, dt: number) {
+  function render(run: Run, steer: number, dt: number, intro?: Intro) {
+    const k = intro ? intro.k : 1;
+    // From straight above, more of the river behind the raft is in view.
+    const back0 = k < 1 ? 900 : BACK;
     const time = run.t;
-    const k0 = Math.floor((run.d - BACK) / STEP);
+    const k0 = Math.floor((run.d - back0) / STEP);
     const made = run.falls.length + run.islands.length;
     if (k0 !== builtAt || made !== builtWith) {
       rebuild(run, k0);
@@ -1984,9 +2002,42 @@ export function createScene(canvas: HTMLCanvasElement, calm: boolean) {
     if (shake > 0)
       camera.position.add(vec.randomDirection().multiplyScalar(shake * 1.6));
     camera.lookAt(look);
+
+    // Opening shot: straight down on the raft, exactly where and how big the
+    // page drew it. Then the camera dives into its place behind the raft.
+    const dive = k * k * (3 - 2 * k);
+    let fov = baseFov;
+    if (intro && k < 1) {
+      const perPx = RAFT_LENGTH / intro.px;
+      const high = (height * perPx) / 2 / Math.tan((TOP_FOV * Math.PI) / 360);
+      topEye.set(
+        raft.position.x - (intro.x - width / 2) * perPx,
+        raft.position.y + high,
+        raft.position.z - (intro.y - height / 2) * perPx,
+      );
+      // Most of the height is empty air, so drop quickly at first.
+      const drop = 1 - Math.pow(1 - dive, 2);
+      camera.position.lerpVectors(topEye, eye, drop);
+      // Look straight down, then at the raft, then on down the river.
+      aim.copy(raft.position).lerp(look, dive * dive * dive);
+      aim.lerpVectors(
+        vec.set(topEye.x, raft.position.y, topEye.z),
+        aim,
+        Math.min(1, drop * 1.6),
+      );
+      camera.up.set(0, dive, dive - 1).normalize();
+      camera.lookAt(aim);
+      camera.up.set(0, 1, 0);
+      fov = TOP_FOV + (baseFov - TOP_FOV) * dive;
+    }
+    const haze = scene.fog as THREE.Fog;
+    haze.near = 70 + (1 - dive) * 2500;
+    haze.far = 245 + (1 - dive) * 3000;
+    waterMat.uniforms.uNear.value = haze.near;
+    waterMat.uniforms.uFar.value = haze.far;
     const fast = run.turbo > 0 || run.surge > 0 ? 16 : 0;
     kick += (fast - kick) * (1 - Math.exp(-dt * 4));
-    camera.fov = baseFov + (calm ? 0 : kick);
+    camera.fov = fov + (calm ? 0 : kick);
     camera.updateProjectionMatrix();
 
     // Past the last gate the river leaves this universe. The look turns
