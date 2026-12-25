@@ -1,5 +1,6 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { WORK_EXPERIENCE_LIST } from "../data/WorkExperienceList";
+import RaftButton from "./RaftButton";
 
 interface RiverProps {
   /** Wraps the hero and the work section. The river is drawn over all of it. */
@@ -117,6 +118,8 @@ function survey(container: HTMLElement, hero: HTMLElement): Shape {
 export default function River({ containerRef, heroRef }: RiverProps) {
   const [shape, setShape] = useState<Shape | null>(null);
   const raftRef = useRef<SVGGElement>(null);
+  const hullRef = useRef<SVGGElement>(null);
+  const buttonRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -151,6 +154,8 @@ export default function River({ containerRef, heroRef }: RiverProps) {
         "transform",
         `translate(${shape.center(y)} ${y}) rotate(${turn}) scale(${size * base})`,
       );
+      if (buttonRef.current)
+        buttonRef.current.style.transform = `translate(${shape.center(y)}px, ${y}px)`;
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(place);
@@ -165,52 +170,72 @@ export default function River({ containerRef, heroRef }: RiverProps) {
     };
   }, [shape, containerRef]);
 
+  const rock = () => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    hullRef.current?.animate(
+      [0, -16, 12, -6, 0].map((deg) => ({ transform: `rotate(${deg}deg)` })),
+      { duration: 380, easing: "ease-out" },
+    );
+  };
+
   if (!shape) return null;
 
   return (
-    <svg
-      className="pointer-events-none absolute inset-0"
-      width={shape.width}
-      height={shape.height}
-      aria-hidden="true"
-    >
-      <path d={shape.water} className="fill-deep" />
-      {shape.currents.map((d, i) => (
-        <path
-          key={i}
-          d={d}
-          fill="none"
-          stroke="#7fb9bd"
-          strokeOpacity={0.3}
-          strokeWidth={1.25}
-        />
-      ))}
-      {shape.stops.map((stop) => (
-        <circle
-          key={stop.y}
-          cx={shape.center(stop.y)}
-          cy={stop.y}
-          r={shape.width >= 768 ? 7 : 5}
-          className="fill-white stroke-deep"
-          strokeWidth={3}
-        />
-      ))}
-      <g ref={raftRef}>
-        <rect x={-19} y={-34} width={38} height={68} rx={19} fill="#ffc21a" />
-        <rect x={-9} y={-22} width={18} height={44} rx={9} fill="#0a323b" />
-        <path
-          d="M-34 7L34 -7"
-          stroke="#fff"
-          strokeWidth={3.5}
-          strokeLinecap="round"
-        />
-        <path
-          d="M-38 8L-28 6M28 -6L38 -8"
-          stroke="#fff"
-          strokeWidth={10}
-          strokeLinecap="round"
-        />
-      </g>
-    </svg>
+    <>
+      <svg
+        className="pointer-events-none absolute inset-0"
+        width={shape.width}
+        height={shape.height}
+        aria-hidden="true"
+      >
+        <path d={shape.water} className="fill-deep" />
+        {shape.currents.map((d, i) => (
+          <path
+            key={i}
+            d={d}
+            fill="none"
+            stroke="#7fb9bd"
+            strokeOpacity={0.3}
+            strokeWidth={1.25}
+          />
+        ))}
+        {shape.stops.map((stop) => (
+          <circle
+            key={stop.y}
+            cx={shape.center(stop.y)}
+            cy={stop.y}
+            r={shape.width >= 768 ? 7 : 5}
+            className="fill-white stroke-deep"
+            strokeWidth={3}
+          />
+        ))}
+        <g ref={raftRef}>
+          <g ref={hullRef}>
+            <rect
+              x={-19}
+              y={-34}
+              width={38}
+              height={68}
+              rx={19}
+              fill="#ffc21a"
+            />
+            <rect x={-9} y={-22} width={18} height={44} rx={9} fill="#0a323b" />
+            <path
+              d="M-34 7L34 -7"
+              stroke="#fff"
+              strokeWidth={3.5}
+              strokeLinecap="round"
+            />
+            <path
+              d="M-38 8L-28 6M28 -6L38 -8"
+              stroke="#fff"
+              strokeWidth={10}
+              strokeLinecap="round"
+            />
+          </g>
+        </g>
+      </svg>
+      <RaftButton ref={buttonRef} onNudge={rock} />
+    </>
   );
 }
